@@ -63,10 +63,13 @@ public:
   }
 };
 
-/// Generic singleton object registry.
+/// Generic object registry.
 ///
 /// Stores typed registry entries keyed by string name. Each entry knows
 /// how to create objects and provide their parameter schemas.
+///
+/// instance() is the process-wide default registry. A host that needs its own
+/// set of types constructs a registry; registries do not share entries.
 ///
 /// @tparam Base            The polymorphic base type
 /// @tparam ParameterSchema The parameter controller type returned by build_parameters()
@@ -77,15 +80,21 @@ public:
 ///   my_factory::instance().register_type<MyDerived>("my_type");
 ///   auto ptr = my_factory::instance().create("my_type", config);
 ///   auto schema = my_factory::instance().entry("my_type").build_parameters();
+///
+///   my_factory own;  // independent of instance()
+///   own.register_type<MyDerived>("my_type");
 template<typename Base, typename ParameterSchema, typename... CtorArgs>
 class object_registry {
 public:
   using entry_base = registry_entry_base<Base, ParameterSchema, CtorArgs...>;
 
+  /// An empty registry, independent of instance().
+  object_registry() = default;
+
   object_registry(const object_registry&) = delete;
   object_registry& operator=(const object_registry&) = delete;
 
-  /// Singleton access.
+  /// The process-wide default registry.
   static object_registry& instance() {
     static object_registry reg;
     return reg;
@@ -100,6 +109,8 @@ public:
   }
 
   /// Get the registry entry for a type (for direct access to build/build_parameters).
+  /// The reference is valid until the key is registered again, clear() is called
+  /// or the registry is destroyed. Objects built from it are not affected.
   const entry_base& entry(const std::string& key) const {
     auto it = m_entries.find(key);
     if (it == m_entries.end())
@@ -141,7 +152,6 @@ public:
   void clear() noexcept { m_entries.clear(); }
 
 private:
-  object_registry() = default;
   std::unordered_map<std::string, std::shared_ptr<entry_base>> m_entries;
 };
 
