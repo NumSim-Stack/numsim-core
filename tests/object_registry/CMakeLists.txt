@@ -1,0 +1,1 @@
+add_numsim_core_test(object_registry_test main.cpp)
