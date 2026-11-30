@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <typeinfo>
 #include <unordered_map>
 #include <vector>
 
@@ -77,12 +78,13 @@ public:
 ///
 /// Usage:
 ///   using my_factory = object_registry<MyBase, MyParamController, Config&>;
-///   my_factory::instance().register_type<MyDerived>("my_type");
+///   if (!my_factory::instance().register_type<MyDerived>("my_type"))
+///     ...  // "my_type" already names another type
 ///   auto ptr = my_factory::instance().create("my_type", config);
 ///   auto schema = my_factory::instance().entry("my_type").build_parameters();
 ///
 ///   my_factory own;  // independent of instance()
-///   own.register_type<MyDerived>("my_type");
+///   if (!own.register_type<MyDerived>("my_type")) ...
 template<typename Base, typename ParameterSchema, typename... CtorArgs>
 class object_registry {
 public:
@@ -101,16 +103,40 @@ public:
   }
 
   /// Register a concrete type under a string key.
+  ///
+  /// Returns true if the key names Derived after the call: it was new, or
+  /// Derived was already registered under it. Returns false if the key names
+  /// another type, which stays registered; see replace_type().
   template<typename Derived>
-  bool register_type(const std::string& key) {
-    m_entries[key] = std::make_shared<
-        registry_entry<Derived, Base, ParameterSchema, CtorArgs...>>();
+  [[nodiscard]] bool register_type(const std::string& key) {
+    using entry_type = registry_entry<Derived, Base, ParameterSchema, CtorArgs...>;
+    auto it = m_entries.find(key);
+    if (it != m_entries.end()) {
+      // typeid, not dynamic_cast: entry_type is final, and compilers may reduce
+      // that cast to a vtable address, which can differ between shared libraries.
+      const entry_base& existing = *it->second;
+      return typeid(existing) == typeid(entry_type);
+    }
+    m_entries.emplace(key, std::make_shared<entry_type>());
+    return true;
+  }
+
+  /// Make an existing key name Derived instead of its current type.
+  ///
+  /// Returns false, and registers nothing, if the key is unknown.
+  template<typename Derived>
+  [[nodiscard]] bool replace_type(const std::string& key) {
+    using entry_type = registry_entry<Derived, Base, ParameterSchema, CtorArgs...>;
+    auto it = m_entries.find(key);
+    if (it == m_entries.end())
+      return false;
+    it->second = std::make_shared<entry_type>();
     return true;
   }
 
   /// Get the registry entry for a type (for direct access to build/build_parameters).
-  /// The reference is valid until the key is registered again, clear() is called
-  /// or the registry is destroyed. Objects built from it are not affected.
+  /// The reference is valid until replace_type() is called for the key, clear() is
+  /// called or the registry is destroyed. Objects built from it are not affected.
   const entry_base& entry(const std::string& key) const {
     auto it = m_entries.find(key);
     if (it == m_entries.end())
