@@ -51,7 +51,7 @@ TEST(Log, RoundTripTypedEventAndCore) {
   auto l = read_lines(path);
   ASSERT_EQ(l.size(), 5u);
   check_envelope(l);
-  EXPECT_EQ(l[0]["vocabularies"], (json{{"core", "1.0"}, {"demo", "1.0"}}));
+  EXPECT_EQ(l[0]["vocabularies"], (json{{"core", "1.1"}, {"demo", "1.0"}}));
   EXPECT_EQ(l[1]["event"], "demo.iteration");
   EXPECT_EQ(l[1]["iteration"], 3);
   EXPECT_EQ(l[2]["level"], "warning");
@@ -120,4 +120,56 @@ TEST(Log, CollectingSink) {
   EXPECT_EQ(got[0].kind, "progress");
   EXPECT_EQ(got[1].lvl, level::debug);
   EXPECT_EQ(got[1].fields["values"]["E"], 1.0);
+}
+
+TEST(Log, StageEvent) {
+  std::vector<record> got;
+  logger lg;
+  lg.add_sink([&](record const &r) { got.push_back(r); });
+  lg.emit(core::stage{"assemble", "begin", {{"dofs", 12}}});
+  lg.emit(core::stage{"assemble", "end"});
+  ASSERT_EQ(got.size(), 2u);
+  EXPECT_EQ(got[0].kind, "stage");
+  EXPECT_EQ(got[0].fields, (json{{"name", "assemble"}, {"phase", "begin"}, {"dofs", 12}}));
+  EXPECT_EQ(got[1].fields, (json{{"name", "assemble"}, {"phase", "end"}}));
+}
+
+TEST(Log, ThrottlePassesProgressOncePerInterval) {
+  using namespace std::chrono;
+  steady_clock::time_point clk{};
+  std::vector<std::string> got;
+  logger lg;
+  lg.add_sink(throttle([&](record const &r) { got.push_back(r.kind); }, 100ms, {"progress"}, [&] { return clk; }));
+  lg.emit(core::progress{0.1, ""});
+  lg.emit(core::progress{0.2, ""}); // dropped
+  lg.emit(core::stage{"a", "begin"}); // other kinds always pass
+  lg.emit(core::stage{"a", "end"});
+  clk += 99ms;
+  lg.emit(core::progress{0.3, ""}); // dropped
+  clk += 1ms;
+  lg.emit(core::progress{0.4, ""});
+  EXPECT_EQ(got, (std::vector<std::string>{"progress", "stage", "stage", "progress"}));
+}
+
+TEST(Log, ThrottleSelectsKinds) {
+  std::chrono::steady_clock::time_point clk{};
+  int n = 0;
+  logger lg;
+  lg.add_sink(throttle([&](record const &) { ++n; }, std::chrono::seconds(1), {"demo.iteration"}, [&] { return clk; }));
+  lg.emit(demo_iteration{1, 1.0});
+  lg.emit(demo_iteration{2, 0.5}); // dropped
+  lg.emit(core::progress{0.5, ""});
+  lg.emit(core::progress{0.6, ""});
+  EXPECT_EQ(n, 3);
+}
+
+TEST(Log, EmitFromSeveralThreads) {
+  std::size_t n = 0; // unsynchronised on purpose: the logger serialises sinks
+  logger lg;
+  lg.add_sink([&](record const &) { ++n; });
+  std::vector<std::thread> ts;
+  for (int i = 0; i < 4; ++i)
+    ts.emplace_back([&] { for (int k = 0; k < 500; ++k) lg.emit(core::message{"x"}); });
+  for (auto &t : ts) t.join();
+  EXPECT_EQ(n, 2000u);
 }

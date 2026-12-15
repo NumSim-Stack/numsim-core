@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <ostream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -49,16 +50,20 @@ inline json make_header(std::string tool, std::string tool_version,
   auto now = std::time(nullptr);
   std::ostringstream ts;
   ts << std::put_time(std::gmtime(&now), "%Y-%m-%dT%H:%M:%SZ");
-  vocabularies.insert({"core", "1.0"});
+  vocabularies.insert({"core", "1.1"});
   return {{"format", "numsim-log"}, {"version", "1.0"}, {"tool", std::move(tool)},
           {"tool_version", std::move(tool_version)}, {"started", ts.str()},
           {"vocabularies", std::move(vocabularies)}};
 }
 
-/// Add all sinks before the first emit: emit does not lock the sink list.
+/// Thread-safe: emit and add_sink share a mutex, so sinks run one at a time.
+/// A sink must not call back into the logger it is attached to.
 class logger {
 public:
-  void add_sink(sink s) { m_sinks.push_back(std::move(s)); }
+  void add_sink(sink s) {
+    std::lock_guard lock(m_sink_mutex);
+    m_sinks.push_back(std::move(s));
+  }
 
   void emit(level lvl, std::string_view kind, json fields = json::object()) {
     if (fields.is_null()) fields = json::object();
@@ -67,6 +72,7 @@ public:
       if (fields.contains(r)) throw std::invalid_argument(std::string("reserved log field: ") + r);
     record rec{std::chrono::duration<double>(std::chrono::steady_clock::now() - m_start).count(), lvl,
                std::string(kind), std::move(fields)};
+    std::lock_guard lock(m_sink_mutex);
     for (auto &s : m_sinks) s(rec);
   }
   /// An event with a `severity` member is logged at that level, others at info.
@@ -120,12 +126,36 @@ public:
 
 private:
   std::chrono::steady_clock::time_point m_start = std::chrono::steady_clock::now();
+  std::mutex m_sink_mutex;
   std::vector<sink> m_sinks;
   std::map<std::string, std::function<std::string(record const &)>> m_text;
   std::mutex m_text_mutex;
 };
 
-/// The `core` vocabulary 1.0 (schema/core-1.0.schema.json).
+/// Passes records of `kinds` at most once per `interval` and all other records
+/// unchanged. `now` is injectable for tests.
+inline sink throttle(sink inner, std::chrono::steady_clock::duration interval,
+                     std::set<std::string, std::less<>> kinds = {"progress"},
+                     std::function<std::chrono::steady_clock::time_point()> now = [] {
+                       return std::chrono::steady_clock::now();
+                     }) {
+  struct state {
+    std::mutex mtx;
+    std::optional<std::chrono::steady_clock::time_point> last;
+  };
+  auto st = std::make_shared<state>();
+  return [=, inner = std::move(inner), kinds = std::move(kinds), now = std::move(now)](record const &r) {
+    if (kinds.contains(r.kind)) {
+      std::lock_guard lock(st->mtx);
+      auto t = now();
+      if (st->last && t - *st->last < interval) return;
+      st->last = t;
+    }
+    inner(r);
+  };
+}
+
+/// The `core` vocabulary 1.1 (schema/core-1.1.schema.json).
 namespace core {
 struct message {
   static constexpr std::string_view kind = "message";
@@ -149,6 +179,18 @@ struct progress {
   json fields() const {
     json j{{"fraction", fraction}};
     if (!text.empty()) j["text"] = text;
+    return j;
+  }
+};
+/// Start or end of a named pipeline stage; `extra` members are merged into the record.
+struct stage {
+  static constexpr std::string_view kind = "stage";
+  std::string name, phase; // phase: "begin" or "end"
+  json extra = json::object();
+  json fields() const {
+    json j = extra.is_object() ? extra : json::object();
+    j["name"] = name;
+    j["phase"] = phase;
     return j;
   }
 };
