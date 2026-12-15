@@ -38,24 +38,30 @@ fills a `parameter_handler` from a JSON object and validates it against an
 
 ## Run log (`numsim-log`)
 
-`#include <numsim-core/log/log_writer.h>` (header-only, no JSON library needed).
-`numsim::log::writer` appends a JSON Lines run log to a file or stream: one
-header line (`format`, `version`, `tool`, `tool_version`, `started`), then one
-record per line (`t` seconds since start, `level`, `event`, plus event fields).
-Every record is flushed, so an interrupted run leaves a valid prefix, and
-appends are mutex-guarded. `writer(..., echo=true)` also prints each record
-to stderr in readable form.
+`#include <numsim-core/log/logger.h>`: a thin logger on `nlohmann::json`
+(header-only; the consumer links nlohmann_json, as for `json/*.h`).
 
-Events in 1.0: `message`, `stage`, `progress`, `newton` (one per Newton
-iteration, never per Krylov iteration), `diagnostic`, `stop`, `result`.
-`event(level, kind, {fields})` writes any event with optional fields. The
-schema is `schema/numsim-log-1.0.schema.json`.
+```cpp
+numsim::log::logger lg;
+lg.add_sink(numsim::log::logger::jsonl_file("run.jsonl", numsim::log::make_header("tool", "1.0", {{"mytool", "1.0"}})));
+lg.add_sink(lg.text(std::cerr));
+lg.emit(numsim::log::core::message{"started"});
+lg.emit(level::info, "mytool.step", {{"n", 3}});
+```
 
-`<numsim-core/log/log_reader.h>` has `read_log<Json>(istream)`,
-`check_header` and `check_record` for tool tests and consumers; they work with
-`nlohmann::json`.
+A file holds one run: one header line (`format`, `version`, `tool`,
+`tool_version`, `started`, `vocabularies`), then one record per line (`t`
+seconds since start, `level`, `event`, plus the fields). Each record is
+flushed, and writes are mutex-guarded. `t`, `level` and `event` are reserved
+field names. Any type with `static constexpr kind` and `json fields() const`
+(`log_event`) can be emitted; `set_text(kind, fn)` sets a readable format.
+There is no reader: consumers parse the lines.
 
-Versioning: `major.minor`. A minor version only adds fields or event kinds,
-and readers ignore what they do not know. A major version may change existing
-fields; a reader accepts the majors it knows and refuses others with a clear
-message.
+Vocabularies: a vocabulary is a set of event kinds with fields, named
+`<vocabulary>-<major.minor>`. `core` (`message`, `diagnostic`, `progress`,
+`stop`, `result`; `schema/core-1.0.schema.json`) lives here, the envelope in
+`schema/numsim-log-1.0.schema.json`. Each tool owns the schemas of its own
+vocabulary in its own repo and lists the versions in the header. A minor
+version only adds fields or kinds; a major version may change them. Readers
+check the envelope major and the major of each vocabulary they interpret, and
+show unknown kinds generically.
