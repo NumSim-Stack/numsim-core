@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NumSim-Stack/numsim-core/schema/core-1.1.schema.json",
+  "title": "core vocabulary 1.1: validate a record whose event is one of these kinds",
+  "oneOf": [
+    {
+      "properties": {
+        "event": {
+          "const": "message"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "text"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "diagnostic"
+        },
+        "severity": {
+          "enum": [
+            "debug",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$"
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "severity",
+        "code",
+        "message"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "progress"
+        },
+        "fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "fraction"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "stage"
+        },
+        "name": {
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "begin",
+            "end",
+            "fail"
+          ]
+        }
+      },
+      "required": [
+        "event",
+        "name",
+        "phase"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "stop"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "reached": {
+          "type": "number"
+        },
+        "target": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "event",
+        "reason"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "result"
+        },
+        "values": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "event",
+        "values"
+      ]
+    }
+  ]
+}

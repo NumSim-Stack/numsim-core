@@ -52,14 +52,18 @@ lg.emit(level::info, "mytool.step", {{"n", 3}});
 A file holds one run: one header line (`format`, `version`, `tool`,
 `tool_version`, `started`, `vocabularies`), then one record per line (`t`
 seconds since start, `level`, `event`, plus the fields). Each record is
-flushed, and writes are mutex-guarded. `t`, `level` and `event` are reserved
+flushed, and writes are mutex-guarded. `emit` is thread-safe; sinks run under the logger's mutex, so they must not
+re-enter it or block. `core::scoped_stage` emits stage begin and end (or fail). Pipelines emit
+into the logger; the application only chooses sinks, e.g. wraps one in
+`throttle(sink, interval, kinds = {"progress"})` to rate-limit progress (the latest held-back record is sent before the next
+other record; fraction >= 1 always passes). `t`, `level` and `event` are reserved
 field names. Any type with `static constexpr kind` and `json fields() const`
 (`log_event`) can be emitted; `set_text(kind, fn)` sets a readable format.
 There is no reader: consumers parse the lines.
 
 Vocabularies: a vocabulary is a set of event kinds with fields, named
-`<vocabulary>-<major.minor>`. `core` (`message`, `diagnostic`, `progress`,
-`stop`, `result`; `schema/core-1.0.schema.json`) lives here, the envelope in
+`<vocabulary>-<major.minor>`. `core` 1.1 (`message`, `diagnostic`, `progress`,
+`stage`, `stop`, `result`; `schema/core-1.1.schema.json`) lives here, the envelope in
 `schema/numsim-log-1.0.schema.json`. Each tool owns the schemas of its own
 vocabulary in its own repo and lists the versions in the header. A minor
 version only adds fields or kinds; a major version may change them. Readers
