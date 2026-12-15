@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -15,6 +16,14 @@ struct demo_iteration {
   int iteration;
   double residual;
   json fields() const { return {{"iteration", iteration}, {"residual", residual}}; }
+};
+struct counted {
+  static constexpr std::string_view kind = "demo.counted";
+  int *calls;
+  json fields() const {
+    ++*calls;
+    return json::object();
+  }
 };
 static_assert(log_event<demo_iteration> && log_event<core::message>);
 
@@ -134,42 +143,123 @@ TEST(Log, StageEvent) {
   EXPECT_EQ(got[1].fields, (json{{"name", "assemble"}, {"phase", "end"}}));
 }
 
-TEST(Log, ThrottlePassesProgressOncePerInterval) {
+TEST(Log, ThrottleHoldsLatestAndFlushesBeforeOtherKinds) {
   using namespace std::chrono;
   steady_clock::time_point clk{};
   std::vector<std::string> got;
   logger lg;
-  lg.add_sink(throttle([&](record const &r) { got.push_back(r.kind); }, 100ms, {"progress"}, [&] { return clk; }));
+  lg.add_sink(throttle([&](record const &r) { got.push_back(r.kind + (r.fields.contains("fraction") ? r.fields["fraction"].dump() : "")); },
+                       100ms, {"progress"}, [&] { return clk; }));
   lg.emit(core::progress{0.1, ""});
-  lg.emit(core::progress{0.2, ""}); // dropped
-  lg.emit(core::stage{"a", "begin"}); // other kinds always pass
-  lg.emit(core::stage{"a", "end"});
+  lg.emit(core::progress{0.2, ""}); // held
+  lg.emit(core::progress{0.3, ""}); // replaces 0.2
+  lg.emit(core::stage{"a", "begin"}); // 0.3 first, then the stage
   clk += 99ms;
-  lg.emit(core::progress{0.3, ""}); // dropped
+  lg.emit(core::progress{0.4, ""}); // held again
   clk += 1ms;
-  lg.emit(core::progress{0.4, ""});
-  EXPECT_EQ(got, (std::vector<std::string>{"progress", "stage", "stage", "progress"}));
+  lg.emit(core::progress{0.5, ""}); // interval over: passes, drops 0.4
+  EXPECT_EQ(got, (std::vector<std::string>{"progress0.1", "progress0.3", "stage", "progress0.5"}));
 }
 
-TEST(Log, ThrottleSelectsKinds) {
+TEST(Log, ThrottleAlwaysPassesCompletion) {
+  std::chrono::steady_clock::time_point clk{};
+  std::vector<double> got;
+  logger lg;
+  lg.add_sink(throttle([&](record const &r) { got.push_back(r.fields["fraction"]); }, std::chrono::seconds(1),
+                       {"progress"}, [&] { return clk; }));
+  lg.emit(core::progress{0.1, ""});
+  lg.emit(core::progress{0.9, ""});
+  lg.emit(core::progress{1.0, ""});
+  EXPECT_EQ(got, (std::vector<double>{0.1, 1.0}));
+}
+
+TEST(Log, ThrottleTimesEachKindAndPassesOthers) {
   std::chrono::steady_clock::time_point clk{};
   int n = 0;
   logger lg;
-  lg.add_sink(throttle([&](record const &) { ++n; }, std::chrono::seconds(1), {"demo.iteration"}, [&] { return clk; }));
+  lg.add_sink(throttle([&](record const &) { ++n; }, std::chrono::seconds(1), {"demo.iteration", "progress"},
+                       [&] { return clk; }));
   lg.emit(demo_iteration{1, 1.0});
-  lg.emit(demo_iteration{2, 0.5}); // dropped
-  lg.emit(core::progress{0.5, ""});
-  lg.emit(core::progress{0.6, ""});
-  EXPECT_EQ(n, 3);
+  lg.emit(core::progress{0.5, ""}); // own timer: passes
+  lg.emit(demo_iteration{2, 0.5}); // held
+  lg.emit(core::message{"x"}); // flushes the held one, then passes
+  EXPECT_EQ(n, 4);
 }
 
-TEST(Log, EmitFromSeveralThreads) {
-  std::size_t n = 0; // unsynchronised on purpose: the logger serialises sinks
+TEST(Log, StagePhasesAndReservedExtra) {
+  EXPECT_NO_THROW(core::stage("a", "fail").fields());
+  EXPECT_THROW(core::stage("a", "oops").fields(), std::invalid_argument);
+  EXPECT_THROW(core::stage("a", "begin", {{"phase", 1}}).fields(), std::invalid_argument);
+  EXPECT_THROW(core::stage("a", "begin", {{"t", 1}}).fields(), std::invalid_argument);
+}
+
+TEST(Log, ScopedStageEndsAndFails) {
+  std::vector<std::string> got;
   logger lg;
-  lg.add_sink([&](record const &) { ++n; });
+  lg.add_sink([&](record const &r) { got.push_back(r.fields["name"].get<std::string>() + ":" + r.fields["phase"].get<std::string>()); });
+  { core::scoped_stage s(lg, "ok"); }
+  try {
+    core::scoped_stage s(lg, "bad");
+    throw std::runtime_error("x");
+  } catch (std::exception const &) {
+  }
+  EXPECT_EQ(got, (std::vector<std::string>{"ok:begin", "ok:end", "bad:begin", "bad:fail"}));
+}
+
+TEST(Log, EmitWithoutSinkSkipsFields) {
+  int calls = 0;
+  logger lg;
+  lg.emit(counted{&calls});
+  EXPECT_EQ(calls, 0);
+  lg.add_sink([](record const &) {});
+  lg.emit(counted{&calls});
+  EXPECT_EQ(calls, 1);
+}
+
+TEST(Log, JsonlWriteFailureIsReportedOnceAndNeverThrows) {
+  if (!std::filesystem::exists("/dev/full")) GTEST_SKIP();
+  testing::internal::CaptureStderr();
+  logger lg;
+  lg.add_sink(logger::jsonl_file("/dev/full", make_header("demo", "0.1")));
+  EXPECT_NO_THROW(lg.emit(core::message{"a"}));
+  EXPECT_NO_THROW(lg.emit(core::message{"b"}));
+  auto err = testing::internal::GetCapturedStderr();
+  EXPECT_NE(err.find("writing /dev/full failed"), std::string::npos);
+  EXPECT_EQ(err.find("failed"), err.rfind("failed"));
+}
+
+TEST(Log, HeaderAssignsCoreVersion) {
+  EXPECT_EQ(make_header("t", "1", {{"core", "0.9"}})["vocabularies"]["core"], "1.1");
+}
+
+TEST(Log, SinksNeverOverlap) {
+  std::atomic<bool> inside{false};
+  std::atomic<int> overlaps{0};
+  std::atomic<int> n{0};
+  logger lg;
+  lg.add_sink([&](record const &) {
+    if (inside.exchange(true)) ++overlaps;
+    std::this_thread::yield();
+    ++n;
+    inside = false;
+  });
   std::vector<std::thread> ts;
   for (int i = 0; i < 4; ++i)
     ts.emplace_back([&] { for (int k = 0; k < 500; ++k) lg.emit(core::message{"x"}); });
   for (auto &t : ts) t.join();
-  EXPECT_EQ(n, 2000u);
+  EXPECT_EQ(overlaps, 0);
+  EXPECT_EQ(n, 2000);
+}
+
+TEST(Log, AddSinksWhileEmitting) {
+  std::atomic<bool> stop{false};
+  logger lg;
+  lg.add_sink([](record const &) {});
+  std::thread emitter([&] { while (!stop) lg.emit(core::message{"x"}); });
+  std::atomic<int> seen{0};
+  for (int i = 0; i < 50; ++i) lg.add_sink([&](record const &) { ++seen; });
+  stop = true;
+  emitter.join();
+  lg.emit(core::message{"last"});
+  EXPECT_GE(seen, 50);
 }
