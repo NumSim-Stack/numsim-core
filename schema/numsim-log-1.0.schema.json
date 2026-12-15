@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NumSim-Stack/numsim-core/schema/numsim-log-1.0.schema.json",
+  "title": "numsim-log 1.0 (JSON Lines: validate the first line as header, every other line as record)",
+  "oneOf": [{ "$ref": "#/$defs/header" }, { "$ref": "#/$defs/record" }],
+  "$defs": {
+    "header": {
+      "type": "object",
+      "required": ["format", "version", "tool", "tool_version", "started"],
+      "properties": {
+        "format": { "const": "numsim-log" },
+        "version": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+        "tool": { "type": "string" },
+        "tool_version": { "type": "string" },
+        "started": { "type": "string", "format": "date-time" }
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": ["t", "level", "event"],
+      "properties": {
+        "t": { "type": "number", "minimum": 0 },
+        "level": { "enum": ["debug", "info", "warning", "error"] },
+        "event": { "type": "string" }
+      },
+      "allOf": [
+        { "if": { "properties": { "event": { "const": "message" } } },
+          "then": { "required": ["text"], "properties": { "text": { "type": "string" } } } },
+        { "if": { "properties": { "event": { "const": "stage" } } },
+          "then": { "required": ["name", "phase"], "properties": {
+            "name": { "type": "string" }, "phase": { "enum": ["begin", "end"] },
+            "index": { "type": "integer", "minimum": 0 }, "count": { "type": "integer", "minimum": 0 } } } },
+        { "if": { "properties": { "event": { "const": "progress" } } },
+          "then": { "required": ["fraction"], "properties": {
+            "fraction": { "type": "number", "minimum": 0, "maximum": 1 }, "text": { "type": "string" } } } },
+        { "if": { "properties": { "event": { "const": "newton" } } },
+          "then": { "required": ["step", "substep", "iteration", "residual"], "properties": {
+            "step": { "type": "integer" }, "substep": { "type": "integer" }, "iteration": { "type": "integer" },
+            "residual": { "type": ["number", "null"] }, "cg_iterations": { "type": "integer" }, "seconds": { "type": "number" } } } },
+        { "if": { "properties": { "event": { "const": "diagnostic" } } },
+          "then": { "required": ["severity", "code", "message"], "properties": {
+            "severity": { "enum": ["debug", "info", "warning", "error"] },
+            "code": { "type": "string", "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$" },
+            "path": { "type": "string" }, "message": { "type": "string" } } } },
+        { "if": { "properties": { "event": { "const": "stop" } } },
+          "then": { "required": ["reason"], "properties": {
+            "reason": { "type": "string" }, "reached": { "type": ["number", "null"] }, "target": { "type": ["number", "null"] } } } },
+        { "if": { "properties": { "event": { "const": "result" } } },
+          "then": { "required": ["values"], "properties": { "values": { "type": "object" } } } }
+      ]
+    }
+  }
+}

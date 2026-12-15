@@ -35,3 +35,27 @@ fills a `parameter_handler` from a JSON object and validates it against an
   input); `options.on_warning` collects warnings instead of printing them.
 - `json_reader_registry::add<T>(fn)` adds a reader for a type,
   `add_for_key<T>(key, fn)` one for a single parameter.
+
+## Run log (`numsim-log`)
+
+`#include <numsim-core/log/log_writer.h>` (header-only, no JSON library needed).
+`numsim::log::writer` appends a JSON Lines run log to a file or stream: one
+header line (`format`, `version`, `tool`, `tool_version`, `started`), then one
+record per line (`t` seconds since start, `level`, `event`, plus event fields).
+Every record is flushed, so an interrupted run leaves a valid prefix, and
+appends are mutex-guarded. `writer(..., echo=true)` also prints each record
+to stderr in readable form.
+
+Events in 1.0: `message`, `stage`, `progress`, `newton` (one per Newton
+iteration, never per Krylov iteration), `diagnostic`, `stop`, `result`.
+`event(level, kind, {fields})` writes any event with optional fields. The
+schema is `schema/numsim-log-1.0.schema.json`.
+
+`<numsim-core/log/log_reader.h>` has `read_log<Json>(istream)`,
+`check_header` and `check_record` for tool tests and consumers; they work with
+`nlohmann::json`.
+
+Versioning: `major.minor`. A minor version only adds fields or event kinds,
+and readers ignore what they do not know. A major version may change existing
+fields; a reader accepts the majors it knows and refuses others with a clear
+message.
