@@ -45,7 +45,7 @@ TEST(Log, RoundTripTypedEventAndCore) {
   logger lg;
   lg.add_sink(logger::jsonl_file(path, make_header("demo", "0.1", {{"demo", "1.0"}})));
   lg.emit(demo_iteration{3, 1e-8});
-  lg.emit(core::diagnostic{"warning", "rve.volume_fraction_short", "short", "a/b"}, level::warning);
+  lg.emit(core::diagnostic{level::warning, "rve.volume_fraction_short", "short", "a/b"});
   lg.emit(core::stop{"converged", 1e-9, std::nullopt});
   lg.emit(level::info, "demo.free", {{"x", 1}});
   auto l = read_lines(path);
@@ -55,6 +55,7 @@ TEST(Log, RoundTripTypedEventAndCore) {
   EXPECT_EQ(l[1]["event"], "demo.iteration");
   EXPECT_EQ(l[1]["iteration"], 3);
   EXPECT_EQ(l[2]["level"], "warning");
+  EXPECT_EQ(l[2]["severity"], "warning");
   EXPECT_EQ(l[2]["path"], "a/b");
   EXPECT_FALSE(l[3].contains("target"));
   EXPECT_EQ(l[4]["x"], 1);

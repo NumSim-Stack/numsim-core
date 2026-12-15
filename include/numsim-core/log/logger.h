@@ -55,6 +55,7 @@ inline json make_header(std::string tool, std::string tool_version,
           {"vocabularies", std::move(vocabularies)}};
 }
 
+/// Add all sinks before the first emit: emit does not lock the sink list.
 class logger {
 public:
   void add_sink(sink s) { m_sinks.push_back(std::move(s)); }
@@ -68,7 +69,14 @@ public:
                std::string(kind), std::move(fields)};
     for (auto &s : m_sinks) s(rec);
   }
-  template <log_event E> void emit(E const &e, level lvl = level::info) { emit(lvl, E::kind, e.fields()); }
+  /// An event with a `severity` member is logged at that level, others at info.
+  template <log_event E> void emit(E const &e) {
+    if constexpr (requires { { e.severity } -> std::convertible_to<level>; })
+      emit(e.severity, E::kind, e.fields());
+    else
+      emit(level::info, E::kind, e.fields());
+  }
+  template <log_event E> void emit(E const &e, level lvl) { emit(lvl, E::kind, e.fields()); }
 
   /// Per-kind formatter used by the text sink of this logger.
   void set_text(std::string kind, std::function<std::string(record const &)> f) {
@@ -126,9 +134,10 @@ struct message {
 };
 struct diagnostic {
   static constexpr std::string_view kind = "diagnostic";
-  std::string severity, code, message, path;
+  level severity;
+  std::string code, message, path;
   json fields() const {
-    json j{{"severity", severity}, {"code", code}, {"message", message}};
+    json j{{"severity", level_name[static_cast<int>(severity)]}, {"code", code}, {"message", message}};
     if (!path.empty()) j["path"] = path;
     return j;
   }
