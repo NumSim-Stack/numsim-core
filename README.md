@@ -35,3 +35,33 @@ fills a `parameter_handler` from a JSON object and validates it against an
   input); `options.on_warning` collects warnings instead of printing them.
 - `json_reader_registry::add<T>(fn)` adds a reader for a type,
   `add_for_key<T>(key, fn)` one for a single parameter.
+
+## Run log (`numsim-log`)
+
+`#include <numsim-core/log/logger.h>`: a thin logger on `nlohmann::json`
+(header-only; the consumer links nlohmann_json, as for `json/*.h`).
+
+```cpp
+numsim::log::logger lg;
+lg.add_sink(numsim::log::logger::jsonl_file("run.jsonl", numsim::log::make_header("tool", "1.0", {{"mytool", "1.0"}})));
+lg.add_sink(lg.text(std::cerr));
+lg.emit(numsim::log::core::message{"started"});
+lg.emit(level::info, "mytool.step", {{"n", 3}});
+```
+
+A file holds one run: one header line (`format`, `version`, `tool`,
+`tool_version`, `started`, `vocabularies`), then one record per line (`t`
+seconds since start, `level`, `event`, plus the fields). Each record is
+flushed, and writes are mutex-guarded. `t`, `level` and `event` are reserved
+field names. Any type with `static constexpr kind` and `json fields() const`
+(`log_event`) can be emitted; `set_text(kind, fn)` sets a readable format.
+There is no reader: consumers parse the lines.
+
+Vocabularies: a vocabulary is a set of event kinds with fields, named
+`<vocabulary>-<major.minor>`. `core` (`message`, `diagnostic`, `progress`,
+`stop`, `result`; `schema/core-1.0.schema.json`) lives here, the envelope in
+`schema/numsim-log-1.0.schema.json`. Each tool owns the schemas of its own
+vocabulary in its own repo and lists the versions in the header. A minor
+version only adds fields or kinds; a major version may change them. Readers
+check the envelope major and the major of each vocabulary they interpret, and
+show unknown kinds generically.

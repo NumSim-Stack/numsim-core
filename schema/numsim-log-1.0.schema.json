@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NumSim-Stack/numsim-core/schema/numsim-log-1.0.schema.json",
+  "title": "numsim-log 1.0 envelope (validate the first line as header, every other line as record; fields of a kind belong to its vocabulary)",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/header"
+    },
+    {
+      "$ref": "#/$defs/record"
+    }
+  ],
+  "$defs": {
+    "header": {
+      "type": "object",
+      "required": [
+        "format",
+        "version",
+        "tool",
+        "tool_version",
+        "started"
+      ],
+      "properties": {
+        "format": {
+          "const": "numsim-log"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^1\\.[0-9]+$"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "tool_version": {
+          "type": "string"
+        },
+        "started": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "vocabularies": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+$"
+          }
+        }
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": [
+        "t",
+        "level",
+        "event"
+      ],
+      "properties": {
+        "t": {
+          "type": "number",
+          "minimum": 0
+        },
+        "level": {
+          "enum": [
+            "debug",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "event": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
