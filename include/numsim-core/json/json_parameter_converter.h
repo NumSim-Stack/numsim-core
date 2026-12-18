@@ -136,7 +136,8 @@ template <std::floating_point T, typename JsonType> T read_floating(const JsonTy
   return static_cast<T>(v);
 }
 
-template <typename Vector, typename JsonType> Vector read_array(const JsonType &j) {
+template <typename Vector, typename JsonType, typename ReadElement>
+Vector read_array_with(const JsonType &j, ReadElement &&read_element) {
   using adapter = json_adapter<JsonType>;
   if (!adapter::is_array(j))
     throw std::invalid_argument("expected an array, got " + adapter::type_name(j));
@@ -145,7 +146,7 @@ template <typename Vector, typename JsonType> Vector read_array(const JsonType &
   for (std::size_t i = 0; i < adapter::size(j); ++i) {
     auto const index{"[" + std::to_string(i) + "]"};
     try {
-      result.push_back(read_json_value<typename Vector::value_type>(adapter::element(j, i)));
+      result.push_back(read_element(adapter::element(j, i), i));
     } catch (const json_conversion_error &e) {
       throw json_conversion_error(join_path(index, e.path()), e.message());
     } catch (const std::exception &e) {
@@ -153,6 +154,12 @@ template <typename Vector, typename JsonType> Vector read_array(const JsonType &
     }
   }
   return result;
+}
+
+template <typename Vector, typename JsonType> Vector read_array(const JsonType &j) {
+  return read_array_with<Vector>(j, [](const JsonType &element, std::size_t) {
+    return read_json_value<typename Vector::value_type>(element);
+  });
 }
 
 /// Checked conversion: integers and floats must fit, lists must be arrays.
@@ -168,6 +175,13 @@ template <typename T, typename JsonType> T read_json_value(const JsonType &j) {
 }
 
 } // namespace detail
+
+/// Read a JSON array with a custom element converter. An error from the
+/// converter is located at its array index, preserving any nested path.
+template <typename T, typename JsonType, typename ReadElement>
+std::vector<T> read_json_array(const JsonType &j, ReadElement &&read_element) {
+  return detail::read_array_with<std::vector<T>>(j, std::forward<ReadElement>(read_element));
+}
 
 // --- Reader registry ---
 // Maps a parameter to the function reading it from a JSON value: by key

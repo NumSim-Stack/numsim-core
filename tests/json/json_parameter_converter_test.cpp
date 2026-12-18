@@ -186,6 +186,26 @@ TEST(json_lists, elements_are_checked_like_single_values_and_named_by_index) {
             (std::vector<std::size_t>{1, 2000}));
 }
 
+TEST(json_lists, custom_element_reader_preserves_nested_error_path) {
+  json const values = json::parse(R"([{"name":"a"},{"name":"b"}])");
+  auto const read_name = [](json const &value, std::size_t) -> std::string {
+    if (!value.at("name").is_string())
+      throw nc::json_conversion_error("name", "must be a string");
+    return value.at("name").get<std::string>();
+  };
+  EXPECT_EQ(nc::read_json_array<std::string>(values, read_name), (std::vector<std::string>{"a", "b"}));
+
+  json bad = values;
+  bad[1]["name"] = 3;
+  try {
+    (void)nc::read_json_array<std::string>(bad, read_name);
+    FAIL() << "no error";
+  } catch (nc::json_conversion_error const &e) {
+    EXPECT_EQ(e.path(), "[1].name");
+    EXPECT_EQ(e.message(), "must be a string");
+  }
+}
+
 // --- Errors carry the path once, as a typed exception ---
 
 TEST(json_conversion_error, validation_errors_carry_the_object_path) {
