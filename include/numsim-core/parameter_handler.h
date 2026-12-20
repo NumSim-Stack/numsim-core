@@ -255,6 +255,14 @@ public:
     return m_data.find(name) != m_data.end();
   }
 
+  /// Visit each key as a const reference, in unspecified order. The visitor
+  /// must leave this handler's key set unchanged during the traversal.
+  template <typename Visitor>
+  void for_each_key(Visitor&& visit) const {
+    for (auto const& entry : m_data)
+      visit(entry.first);
+  }
+
   /**
    * @brief Prints all key-value pairs stored in the parameter handler.
    *

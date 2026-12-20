@@ -1,5 +1,10 @@
 #include "numsim-core/input_parameter_controller.h"
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <type_traits>
+#include <utility>
+#include <vector>
+#include "numsim-core/parameter_handler.h"
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -10,6 +15,28 @@ using numsim_core::check_range;
 using numsim_core::input_parameter_controller;
 using numsim_core::is_required;
 using numsim_core::set_default;
+
+TEST(ParameterHandler, VisitsConstKeysWithoutExposingValues) {
+  numsim_core::parameter_handler<> handler;
+  handler.insert<int>("max_iter", 12);
+  handler.insert<double>("tolerance", 1e-8);
+  handler.insert<int>("max_iter", 24);
+
+  std::vector<std::string> keys;
+  auto visit = [&](auto& key) {
+    static_assert(std::is_same_v<decltype(key), std::string const&>);
+    keys.push_back(key);
+  };
+  std::as_const(handler).for_each_key(visit);
+  std::ranges::sort(keys);
+  EXPECT_EQ(keys, (std::vector<std::string>{"max_iter", "tolerance"}));
+  EXPECT_EQ(handler.get<int>("max_iter"), 24);
+
+  handler.clear();
+  keys.clear();
+  std::as_const(handler).for_each_key(visit);
+  EXPECT_TRUE(keys.empty());
+}
 
 // Mock implementation of ParameterHandler for tests
 class MockParameterHandler {
